@@ -1,306 +1,819 @@
-# NEXUS
+# NEXUS — Incident Management & Service Observability Platform
 
-**Developer operations and incident intelligence platform.**
+\<p align="center">   \<strong>A unified platform for service monitoring, incident management, deployment intelligence, automation, and AI-assisted investigation.\</strong> \</p>
 
-> **Status: Phase 12 complete (production packaging and demo).** Accounts, organizations, RBAC, projects, services,
-> incident management, the dashboard, HTTP monitoring, GitHub deployments linked to incidents, and a
-> rule-based automation and notification system with an audit log, and live updates over Server-Sent Events
-> are built and tested in CI (unit, API and worker integration against real PostgreSQL and Redis, and
-> Playwright end-to-end). Production deployment is documented and was verified end to end; see [docs/deployment.md](docs/deployment.md) and the [roadmap](#roadmap).
+\<p align="center">   \<img src="[https://img.shields.io/badge/TypeScript-Strict-blue?logo=typescript](https://img.shields.io/badge/TypeScript-Strict-blue?logo=typescript)" alt="TypeScript"/>   \<img src="[https://img.shields.io/badge/Next.js-16-black?logo=next.js](https://img.shields.io/badge/Next.js-16-black?logo=next.js)" alt="Next.js"/>   \<img src="[https://img.shields.io/badge/NestJS-11-red?logo=nestjs](https://img.shields.io/badge/NestJS-11-red?logo=nestjs)" alt="NestJS"/>   \<img src="[https://img.shields.io/badge/PostgreSQL-Database-4169E1?logo=postgresql](https://img.shields.io/badge/PostgreSQL-Database-4169E1?logo=postgresql)" alt="PostgreSQL"/>   \<img src="[https://img.shields.io/badge/Redis-Queue-DC382D?logo=redis](https://img.shields.io/badge/Redis-Queue-DC382D?logo=redis)" alt="Redis"/>   \<img src="[https://img.shields.io/badge/Docker-Containerized-2496ED?logo=docker](https://img.shields.io/badge/Docker-Containerized-2496ED?logo=docker)" alt="Docker"/>   \<img src="[https://img.shields.io/badge/License-MIT-green](https://img.shields.io/badge/License-MIT-green)" alt="MIT License"/> \</p>
 
-## What it is
+\<p align="center">
+&#x20; \<strong>Project Status:\</strong> Phase 12 Complete — Production Packaging & Demo
+\</p>
 
-NEXUS is a multi-tenant platform where teams register services, monitor them, detect and manage
-incidents, connect GitHub, automate responses, keep an internal knowledge base, and use AI
-as an evidence-citing investigation assistant that runs free, on a local or free-tier model or on a built-in rule engine.
+---
 
-```text
-Service → Monitoring → Detection → Incident → Investigation → Automation → Resolution → Record
-```
+## Overview
 
-## Why it exists
+**NEXUS** is a multi-tenant developer operations and incident intelligence platform designed to help engineering teams monitor services, detect failures, investigate incidents, and coordinate resolutions from a centralized workspace.
 
-Incident tooling is usually split across monitors, chat, ticketing and docs. NEXUS keeps the
-incident timeline, deploy history, runbooks and investigation in one place, and stays fully
-useful when the AI provider is unavailable.
+Instead of managing monitoring tools, deployment history, incident tickets, automation rules, and technical documentation separately, NEXUS brings these workflows together.
 
-## What works today
+Teams can:
 
-- Register, log in and log out with Argon2id passwords and opaque, revocable, hashed session tokens in HttpOnly cookies; rate-limited auth endpoints
-- Organizations with onboarding, an organization switcher and settings; members with five roles (OWNER, ADMIN, DEVELOPER, SUPPORT, VIEWER)
-- One explicit permission matrix enforced by default-deny guards; tenant isolation tested (a user cannot reach another organization by changing an id)
-- Projects and services (with archive), and incident management: a real lifecycle (OPEN → ACKNOWLEDGED → INVESTIGATING → MITIGATED → RESOLVED, plus cancel and reopen), typed severities SEV-1 to SEV-4, per-organization incident numbers (INC-42), assignments, comments and a complete, tamper-resistant timeline
-- HTTP health monitoring: per-service checks with an expected status, timeout, interval and failure/recovery thresholds. A service is only DOWN after N consecutive failures (never on one blip); it then opens exactly one incident (severity configurable), and recovery is recorded on that incident but left for a human to resolve. "Check now", result history with failure reasons, and result retention
-- Background workers on Redis + BullMQ: a database-driven scheduler that is safe with several workers, idempotent check execution, retries, and an hourly retention job
-- SSRF-safe monitoring: checks cannot be pointed at localhost, private networks or cloud-metadata addresses (validated when saved and again on every request with DNS pinning), redirects are never followed and response bodies are never read
-- GitHub integration: connect a repository, and NEXUS records the deployments GitHub reports. Deliveries are authenticated by an HMAC signature over the raw body, deduplicated, and processed idempotently by a worker; secrets are shown once and stored encrypted. For an incident, recent successful deployments to the same service are suggested as possible causes, and a person can link one as suspected or confirmed (recorded on the timeline)
-- Automation: rules made of a trigger, conditions and typed actions (notify people in-app or by email, call a signed webhook, open an incident), with templates to start from. Events are written in the same transaction as the change that caused them, matched by workers exactly once, and every run is recorded with each action's result. Cooldowns, an hourly cap and a no-chains rule keep it from running away
-- Notifications: a bell and inbox where everyone sees only their own; email through a `log` or SMTP transport
-- Audit log: append-only in the database, written with the change it describes and redacted first; covers automation, outbound webhooks and integrations
-- Knowledge base: Markdown runbooks and how-tos per organization, split into heading-aware chunks and searched two ways at once, by keyword and by meaning, fused into one ranking that says where in a document it matched and how. Works with no account, key or download (a built-in local embedder); an optional OpenAI-compatible endpoint (a local Ollama or a free tier) gives real semantic search. Relevant runbooks are suggested on each incident. Rendered safely (no HTML), tenant-isolated in the database and in every query, and it keeps working on keyword search if embeddings are unavailable
-- Investigation: one click on an incident reads its timeline, recent deployments, health checks, earlier incidents and matching runbooks, and returns a summary, possible causes, evidence and suggestions, each citing the sources it used (open a citation to read the exact text). It works out of the box on a built-in rule engine that is labelled as not being an AI model, or on any OpenAI-compatible model (a local Ollama, or a free tier such as Groq, Gemini or OpenRouter). Whatever answers, its output is treated as untrusted: it must match a strict schema, every citation is checked against the sources really provided (invented ones are removed and unsupported claims are shown as inference), secrets are redacted before anything is stored or sent, and nothing it suggests is ever executed
-- Security hardening: a strict per-request Content-Security-Policy (nonce, no inline script) and HSTS on the web app, a locked-down API, sign out everywhere, change password and email-based password reset (single-use hashed tokens, identical answer for any address), audit entries for members, roles, settings, projects, services and sign-ins, structured JSON logs whose request id follows a request into the workers, Prometheus metrics behind a token, a CI dependency audit, and a test that reads the live database schema to catch any change that weakens tenant isolation. Row Level Security, MFA and OpenTelemetry were deliberately left out, with reasons, in [ADR-017](docs/decisions/ADR-017-security-hardening-and-observability.md)
-- Real-time updates: one Server-Sent Events stream per browser tab, fed through Redis pub/sub so several API instances and the workers all reach it. Messages are signals with no record data (the browser refetches through the normal, authorized API), only reach members allowed to read that topic, and end as soon as the member is removed or signs out. Polling stays as a slow fallback, and a Live/Polling indicator shows which mode you are in
-- Overview dashboard built from real data: active incidents by severity, service health (real once checks exist; "not monitored" otherwise), 14-day trend, recent incidents and activity
-- Authenticated web app shell (dark UI): login, register, onboarding, dashboard, projects, services, incidents, settings and members, with loading, error and empty states
-- Tenant isolation enforced by the database as well as the application (composite foreign keys), proven by cross-tenant tests that bypass the API with raw SQL
-- `GET /health/live` and `GET /health/ready` (PostgreSQL + Redis) on the API, with Swagger UI at `/api/docs`; a platform status page at `/status`
-- Worker process with a BullMQ `system` queue and a `ping` smoke job proving the Redis → worker pipeline
-- PostgreSQL with pgvector and citext enabled through a Prisma migration
-- Validated environment configuration (fails fast, never echoes secret values)
-- CI: lint, format check, typecheck, unit tests, build, integration tests, Docker image build
+- Register and monitor their services.
+- Detect service failures and automatically create incidents.
+- Track incident lifecycles and assign responsibilities.
+- Connect GitHub repositories and associate deployments with incidents.
+- Automate responses through configurable rules.
+- Maintain searchable technical documentation and runbooks.
+- Investigate incidents using evidence-backed AI assistance.
+- Receive real-time updates across the application.
 
-## Architecture
+### How NEXUS Works
 
 ```text
-apps/web (Next.js) ─► apps/api (NestJS) ─► PostgreSQL + pgvector
-                          │
-                          └─► Redis ◄─ workers (BullMQ consumers)
+Service Registration
+        |
+        v
+   Health Monitoring
+        |
+        v
+   Failure Detection
+        |
+        v
+ Incident Management
+        |
+        v
+   Investigation
+        |
+        v
+ Automation & Notifications
+        |
+        v
+     Resolution
+        |
+        v
+   Audit & Incident History
 ```
 
-Details: [docs/architecture.md](docs/architecture.md). Decisions: [docs/decisions/](docs/decisions/).
+---
 
-| Path                | Purpose                                                              |
-| ------------------- | -------------------------------------------------------------------- |
-| `apps/web`          | Next.js 16 (App Router), Tailwind CSS 4                              |
-| `apps/api`          | NestJS 11 REST API, OpenAPI                                          |
-| `workers`           | BullMQ workers + small health HTTP server                            |
-| `packages/database` | Prisma schema, migrations, client factory                            |
-| `packages/shared`   | Zod contracts shared by web/api/workers (health report, queue names) |
-| `packages/config`   | Typed, validated environment loading                                 |
+## Product Preview
 
-## Tech stack
+Screenshots should show the actual running application, not mockups.
 
-TypeScript (strict) · Next.js · NestJS · PostgreSQL + pgvector · Prisma · Redis · BullMQ · Zod ·
-Tailwind CSS · TanStack Query · React Hook Form · Argon2id · Vitest · Supertest · Playwright ·
-ESLint · Prettier · Docker Compose · GitHub Actions. Later phases add the
-the AI providers speak plain HTTP, so there is no vendor SDK — each dependency is added when a feature first needs it.
+> Add your real application screenshots to the `docs/screenshots/` directory and replace these placeholders with the corresponding image paths.
 
-## Local development
+| Application Area       | Screenshot                           |
+| ---------------------- | ------------------------------------ |
+| Dashboard              | `docs/screenshots/dashboard.png`     |
+| Incident Management    | `docs/screenshots/incidents.png`     |
+| Service Monitoring     | `docs/screenshots/services.png`      |
+| Incident Investigation | `docs/screenshots/investigation.png` |
+| Automation Rules       | `docs/screenshots/automation.png`    |
+
+Example image embedding:
+
+```md
+![NEXUS Dashboard](docs/screenshots/dashboard.png)
+```
+
+---
+
+## Key Features
+
+### 1. Authentication & Organization Management
+
+- Secure registration, login, and logout.
+- Argon2id password hashing.
+- Opaque, revocable, hashed session tokens stored in HttpOnly cookies.
+- Multi-organization support and organization switching.
+- Five organizational roles: OWNER, ADMIN, DEVELOPER, SUPPORT, and VIEWER.
+- Default-deny permission matrix and role-based access control.
+- Tenant isolation enforced at both application and database levels.
+
+### 2. Incident Management
+
+- Complete incident lifecycle:
+
+  `OPEN → ACKNOWLEDGED → INVESTIGATING → MITIGATED → RESOLVED`
+
+- Support for incident cancellation and reopening.
+
+- Four severity levels: SEV-1 to SEV-4.
+
+- Automatic incident numbering per organization.
+
+- Incident assignment and comments.
+
+- Complete incident timeline and audit history.
+
+### 3. Service Health Monitoring
+
+- Configurable HTTP health checks.
+- Expected HTTP status, timeout, and monitoring intervals.
+- Configurable failure and recovery thresholds.
+- Consecutive-failure detection to avoid false alarms.
+- Automatic incident creation when a service goes down.
+- Service recovery tracking.
+- Historical health-check results and failure reasons.
+- Monitoring request protection against SSRF attacks.
+
+### 4. Background Job Processing
+
+Powered by **Redis and BullMQ**.
+
+- Asynchronous background task processing.
+- Database-driven monitoring scheduler.
+- Idempotent job execution.
+- Retry handling.
+- Multiple worker support.
+- Automated data-retention jobs.
+- Worker health monitoring and queue smoke tests.
+
+### 5. GitHub Integration
+
+- Connect GitHub repositories.
+- Receive deployment events through authenticated webhooks.
+- Verify webhook signatures using HMAC.
+- Deduplicate incoming webhook deliveries.
+- Process deployment events asynchronously.
+- Associate deployments with incidents as suspected or confirmed causes.
+- Store integration secrets encrypted.
+
+### 6. Automation & Notifications
+
+- Configurable automation rules.
+- Trigger, condition, and action-based execution.
+- In-app and email notifications.
+- Signed outbound webhooks.
+- Automatic incident creation.
+- Automation templates.
+- Execution history and action-level results.
+- Cooldowns and execution limits to prevent excessive automation.
+
+### 7. Knowledge Base & Runbooks
+
+- Organization-specific Markdown documentation.
+- Runbook management.
+- Heading-aware document chunking.
+- Keyword-based and semantic search.
+- Combined search ranking.
+- Contextual runbook suggestions during incident investigation.
+- Local embedding support and optional OpenAI-compatible embedding providers.
+- Tenant-isolated documentation and search.
+
+### 8. AI-Assisted Incident Investigation
+
+NEXUS provides an investigation assistant that collects relevant incident evidence and generates structured investigation results.
+
+It analyzes:
+
+- Incident timelines.
+- Recent deployments.
+- Historical health checks.
+- Previous incidents.
+- Relevant knowledge base documents.
+
+Investigation output includes:
+
+- Incident summaries.
+- Potential root causes.
+- Evidence-backed explanations.
+- Suggested investigation steps.
+- Source citations.
+
+**AI provider support:**
+
+- Built-in rule-based investigation engine.
+- Local Ollama models.
+- OpenAI-compatible APIs.
+- Optional providers such as Groq, Gemini, and OpenRouter.
+
+The built-in rule engine works without external API credentials. AI-generated output is validated against a strict schema, and suggestions are never automatically executed.
+
+### 9. Real-Time Updates
+
+- Server-Sent Events (SSE).
+- Redis Pub/Sub integration.
+- Real-time incident and application notifications.
+- Multi-instance event distribution.
+- Access-controlled event delivery.
+- Automatic access revalidation.
+- Polling fallback when real-time communication is unavailable.
+
+### 10. Security & Observability
+
+- Strict Content Security Policy.
+- HTTP Strict Transport Security (HSTS).
+- Authentication rate limiting.
+- Password reset with single-use hashed tokens.
+- Encrypted integration credentials.
+- Append-only audit logs.
+- Structured JSON logging.
+- Request ID propagation across API and workers.
+- Prometheus metrics behind token authentication.
+- PostgreSQL tenant-isolation constraints.
+- Dependency security auditing.
+
+---
+
+## System Architecture
+
+NEXUS follows a monorepo architecture with independently running frontend, backend, and worker services.
+
+### High-Level Architecture
+
+```mermaid
+flowchart TB
+    USER["Users / Engineering Teams"]
+
+    subgraph APPLICATION["Application Layer"]
+        WEB["Next.js 16 Frontend"]
+        API["NestJS 11 REST API"]
+    end
+
+    subgraph PROCESSING["Background Processing"]
+        REDIS["Redis"]
+        QUEUE["BullMQ Queues"]
+        WORKER["Background Workers"]
+    end
+
+    subgraph STORAGE["Data Layer"]
+        DB[("PostgreSQL")]
+        VECTOR["pgvector"]
+    end
+
+    subgraph INTEGRATIONS["External Integrations"]
+        GITHUB["GitHub Webhooks"]
+        AI["AI / Embedding Providers"]
+        SMTP["SMTP Email"]
+    end
+
+    USER --> WEB
+    WEB <--> API
+    API <--> DB
+    DB --- VECTOR
+
+    API --> REDIS
+    REDIS <--> QUEUE
+    QUEUE --> WORKER
+    WORKER <--> DB
+    WORKER <--> REDIS
+
+    GITHUB --> API
+    WORKER --> AI
+    WORKER --> SMTP
+```
+
+### Architecture Explanation
+
+| Component          | Responsibility                                                   |
+| ------------------ | ---------------------------------------------------------------- |
+| Next.js Frontend   | User interface, dashboards and application workflows             |
+| NestJS API         | Authentication, business logic, authorization and REST endpoints |
+| PostgreSQL         | Persistent application and organizational data                   |
+| Prisma ORM         | Database access, schema management and migrations                |
+| Redis              | Queue infrastructure and real-time event distribution            |
+| BullMQ             | Background job scheduling and processing                         |
+| Workers            | Monitoring, automation, notifications and background processing  |
+| GitHub Integration | Deployment event ingestion                                       |
+| AI Providers       | Optional investigation and semantic embedding services           |
+
+### Request and Job Flow
+
+1. A user interacts with the Next.js application.
+2. The frontend communicates with the NestJS API.
+3. The API authenticates and authorizes the request.
+4. Application data is stored or retrieved through Prisma and PostgreSQL.
+5. Background tasks are dispatched through Redis and BullMQ.
+6. Workers execute monitoring, automation, and notification jobs.
+7. Redis Pub/Sub distributes real-time update signals.
+8. The frontend retrieves updated information through authorized API requests.
+
+For a detailed explanation, see [Architecture Documentation](docs/architecture.md).
+
+---
+
+## Technology Stack
+
+| Category                | Technologies                      |
+| ----------------------- | --------------------------------- |
+| Languages               | TypeScript, JavaScript            |
+| Frontend                | Next.js 16, React, Tailwind CSS 4 |
+| Backend                 | NestJS 11, Node.js                |
+| Database                | PostgreSQL, pgvector, citext      |
+| ORM                     | Prisma                            |
+| Caching & Messaging     | Redis, BullMQ                     |
+| Validation              | Zod                               |
+| State & Data Management | TanStack Query, React Hook Form   |
+| Authentication          | Argon2id, secure session cookies  |
+| Testing                 | Vitest, Supertest, Playwright     |
+| Code Quality            | ESLint, Prettier                  |
+| DevOps                  | Docker, Docker Compose            |
+| CI/CD                   | GitHub Actions                    |
+| Documentation           | Swagger / OpenAPI                 |
+
+---
+
+## Project Structure
+
+The following is a representative view of the documented monorepo structure.
+
+```text
+NEXUS/
+│
+├── apps/
+│   ├── web/                    # Next.js frontend
+│   │
+│   └── api/                    # NestJS REST API
+│
+├── workers/                    # BullMQ background workers
+│
+├── packages/
+│   ├── database/               # Prisma schema and migrations
+│   │
+│   ├── shared/                 # Shared Zod contracts
+│   │
+│   └── config/                 # Environment configuration
+│
+├── docs/
+│   ├── architecture.md         # System architecture
+│   ├── database.md             # Database documentation
+│   ├── security.md             # Security documentation
+│   ├── api.md                  # API documentation
+│   ├── ai.md                   # AI investigation design
+│   ├── deployment.md           # Deployment instructions
+│   ├── hosted-demo.md          # Hosted demo information
+│   │
+│   └── decisions/              # Architecture decision records
+│
+├── .devcontainer/              # Development container configuration
+│
+├── .env.example                # Environment variable template
+├── docker-compose.yml          # Local infrastructure and app services
+├── docker-compose.prod.yml     # Production configuration
+├── SECURITY.md                 # Security policy
+├── package.json                # Root workspace configuration
+├── pnpm-lock.yaml              # Dependency lockfile
+└── README.md                   # Project documentation
+```
+
+*This is a representative structure based on the documented repository paths, not an exhaustive filesystem listing.*
+
+---
+
+## Getting Started
+
+Follow these instructions to run NEXUS locally.
 
 ### Prerequisites
 
-- Node.js **22 or newer** (`.nvmrc` says 22)
-- pnpm **10** (`corepack enable` picks the exact version from `package.json`)
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/) for PostgreSQL and Redis. On Windows it runs
-  on WSL 2, which needs **hardware virtualization enabled in BIOS/UEFI** and the **Virtual Machine Platform**
-  Windows feature (Administrator PowerShell: `wsl --install --no-distribution`, then restart).
+Install the following tools:
 
-### First-time setup
+| Requirement    | Version               |
+| -------------- | --------------------- |
+| Node.js        | 22 or newer           |
+| pnpm           | 10                    |
+| Docker         | Recent stable version |
+| Docker Compose | V2                    |
+| Git            | Installed             |
 
-```bash
-pnpm install                 # also generates the Prisma client
-cp .env.example .env         # development-only placeholders
-pnpm env:check               # shows which env vars are set/missing (never prints values)
-pnpm dev:infra               # starts PostgreSQL (pgvector) and Redis, waits until healthy
-pnpm db:migrate:deploy       # applies migrations (enables pgvector + citext)
-```
+Docker is used to run PostgreSQL with pgvector and Redis.
 
-### Run the apps
+### 1. Clone the Repository
 
 ```bash
-pnpm dev                     # web :3000, api :3001, worker :3002 (health)
+git clone https://github.com/Ajuruddin04/nexus-platform.git
+
+cd nexus-platform
 ```
 
-| URL                                | What             |
-| ---------------------------------- | ---------------- |
-| http://localhost:3000              | Web status page  |
-| http://localhost:3001/health/ready | API readiness    |
-| http://localhost:3001/api/docs     | Swagger UI       |
-| http://localhost:3002/health/ready | Worker readiness |
-
-Try monitoring locally: set `MONITORING_ALLOW_PRIVATE_NETWORKS=true` in `.env` (so a check may target
-`http://localhost:3001/health/live`), restart, open a service, and add a health check. The worker
-runs it within seconds; stop the API to watch the service go DOWN and an incident open.
-
-Verify the queue pipeline (with `pnpm dev` running):
+### 2. Enable pnpm
 
 ```bash
-pnpm --filter @nexus/workers smoke
+corepack enable
 ```
 
-PostgreSQL is published on host port **5433** (not 5432) so it cannot clash with a PostgreSQL
-already installed on your machine. Change `POSTGRES_HOST_PORT` and `DATABASE_URL` in `.env` to
-alter it.
+Use the pnpm version configured in the project.
 
-### No local Docker? Two alternatives
-
-**GitHub Codespaces (recommended):** open the repository in a Codespace. `.devcontainer/` installs
-dependencies and starts PostgreSQL (pgvector) and Redis with Docker-in-Docker automatically. Then
-run `pnpm db:migrate:deploy` and `pnpm dev`.
-
-**Hosted services:** set `DATABASE_URL` (Neon, direct non-pooled connection string; supports pgvector)
-and `REDIS_URL` (Upstash, `rediss://…`) in your local `.env`, then `pnpm db:migrate:deploy`. Free
-Redis tiers meter commands and BullMQ polls constantly, so Codespaces or local Docker is safer for
-workers. Never commit `.env`.
-
-### Full stack in Docker
-
-Run the prebuilt images published to GitHub Container Registry (no local build):
+### 3. Install Dependencies
 
 ```bash
-docker compose --profile app pull
-docker compose --profile app up --no-build
+pnpm install
 ```
 
-Or build them from source instead:
+This also generates the Prisma client as configured by the project.
+
+### 4. Configure Environment Variables
 
 ```bash
-docker compose --profile app up --build
+cp .env.example .env
 ```
 
-This adds a one-shot `migrate` service, then `api`, `web` and `worker`. Without `--profile app`
-only PostgreSQL and Redis start.
+The default configuration uses development placeholders.
 
-Images are `ghcr.io/ntumba9/nexus-{api,web,worker}`, published by CI for every green commit on
-`main`, tagged `latest` and with the full commit SHA. Set `NEXUS_IMAGE_TAG` in `.env` to pin a
-version, or `NEXUS_IMAGE_REGISTRY` to use a fork. If the packages are private,
-`docker login ghcr.io` first with a token that has `read:packages`.
-
-## Environment variables
-
-All variables are validated at startup by `packages/config`; a missing or invalid value stops the
-process with a message naming the variable (never its value). See [.env.example](.env.example).
-
-| Variable                                                                          | Used by      | Notes                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| --------------------------------------------------------------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`                                                                    | api          | `postgresql://…`                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `REDIS_URL`                                                                       | api, workers | `redis://…`                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `API_HOST`, `API_PORT`                                                            | api          | default `0.0.0.0:3001`                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `WEB_ORIGIN`                                                                      | api          | must equal the URL you browse (default `http://localhost:3000`); used for CORS and the CSRF Origin check                                                                                                                                                                                                                                                                                                                            |
-| `SWAGGER_ENABLED`                                                                 | api          | `true`/`false`                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `TRUST_PROXY_HOPS`                                                                | api          | reverse-proxy hops to trust for client IP (0)                                                                                                                                                                                                                                                                                                                                                                                       |
-| `MONITORING_ALLOW_PRIVATE_NETWORKS`                                               | api, workers | `false` (default) refuses checks against localhost/private/metadata addresses; `true` is an operator opt-in (dev, self-hosting). Keep both processes equal                                                                                                                                                                                                                                                                          |
-| `MONITORING_DISPATCH_INTERVAL_MS`, `MONITORING_RESULT_RETENTION_DAYS`             | workers      | defaults `5000` ms and `30` days                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `INTEGRATION_ENCRYPTION_KEY`                                                      | api, workers | base64 of 32 random bytes (`openssl rand -base64 32`). Integrations are disabled while unset. Losing it makes existing integrations unusable                                                                                                                                                                                                                                                                                        |
-| `WEBHOOK_RETENTION_DAYS`                                                          | workers      | stored webhook deliveries are deleted after this many days (default `30`); deployments are kept                                                                                                                                                                                                                                                                                                                                     |
-| `EMAIL_TRANSPORT`, `SMTP_URL`, `EMAIL_FROM`                                       | workers      | `log` (default) writes emails to the worker log; `smtp` sends them and needs `SMTP_URL` (`smtp://user:pass@host:587`, a secret)                                                                                                                                                                                                                                                                                                     |
-| `AUTOMATION_DISPATCH_INTERVAL_MS`, `AUTOMATION_MAX_EXECUTIONS_PER_RULE_PER_HOUR`  | workers      | how often events are matched to rules (default `1000` ms) and the per-rule hourly cap (default `60`)                                                                                                                                                                                                                                                                                                                                |
-| `EMBEDDING_PROVIDER`, `EMBEDDING_API_URL`, `EMBEDDING_MODEL`, `EMBEDDING_API_KEY` | api, workers | `local` (default) needs nothing. `openai` calls any OpenAI-compatible `/embeddings` endpoint (for example Ollama at `http://localhost:11434/v1` with `all-minilm`) and needs a **384-dimension** model. The api and workers must match. `EMBEDDING_API_KEY` is a secret                                                                                                                                                             |
-| `AI_PROVIDER`, `AI_API_URL`, `AI_MODEL`, `AI_VENDOR`, `AI_API_KEY`                | api, workers | `rules` (default) is the built-in rule-based analysis: free, offline, no key. `openai` calls any OpenAI-compatible `/chat/completions` endpoint (Ollama at `http://localhost:11434/v1`; Groq `https://api.groq.com/openai/v1`; Gemini `https://generativelanguage.googleapis.com/v1beta/openai`; OpenRouter `https://openrouter.ai/api/v1`). `none` turns the feature off. The api and workers must match. `AI_API_KEY` is a secret |
-| `METRICS_TOKEN`                                                                   | api, workers | 16 to 200 characters (`openssl rand -hex 24`). Enables `GET /metrics` (Prometheus text) behind `Authorization: Bearer <token>`; unset means the endpoint does not exist                                                                                                                                                                                                                                                             |
-| `API_RATE_LIMIT_PER_MINUTE`                                                       | api          | requests per client IP per minute across the whole API (default `1200`); 429 with `Retry-After` above it                                                                                                                                                                                                                                                                                                                            |
-| `REALTIME_HEARTBEAT_MS`                                                           | api          | keep-alive and access re-check interval of each open real-time stream (default `15000`). Keep it below your reverse proxy's idle timeout (nginx: 60 s)                                                                                                                                                                                                                                                                              |
-| `AUTOMATION_RETENTION_DAYS`, `NOTIFICATION_RETENTION_DAYS`                        | workers      | dispatched events with their runs, and notifications, are deleted after this many days (default `90`)                                                                                                                                                                                                                                                                                                                               |
-| `WEB_ORIGIN`                                                                      | workers too  | emails link back to it (default `http://localhost:3000`)                                                                                                                                                                                                                                                                                                                                                                            |
-| `REGISTRATION_ENABLED`                                                            | api, web     | `true` (default) or `false`. `false` closes sign-up: the API answers 403 `REGISTRATION_DISABLED` and the web app hides the links. Existing accounts keep working. Set it on both                                                                                                                                                                                                                                                    |
-| `DEMO_LOGIN_EMAIL`, `DEMO_LOGIN_PASSWORD`                                         | web          | optional; shows a login on the sign-in page for a public demo. Use only a read-only account: every visitor sees the password                                                                                                                                                                                                                                                                                                        |
-| `COOKIE_SECURE`                                                                   | api          | session cookie `Secure`; default: production                                                                                                                                                                                                                                                                                                                                                                                        |
-| `SESSION_IDLE_TTL_HOURS`, `SESSION_ABSOLUTE_TTL_DAYS`                             | api          | defaults `168` hours, `30` days                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `AUTH_RATE_LIMIT_MAX`, `AUTH_RATE_LIMIT_WINDOW_SECONDS`                           | api          | defaults `10` per `900` s per account                                                                                                                                                                                                                                                                                                                                                                                               |
-| `API_INTERNAL_URL`                                                                | web          | server-side URL of the API                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `WORKER_CONCURRENCY`, `WORKER_HEALTH_HOST/_PORT`                                  | workers      | defaults `5`, `0.0.0.0:3002`                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `NODE_ENV`, `LOG_LEVEL`                                                           | all          |                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `POSTGRES_PASSWORD`, `POSTGRES_HOST_PORT`, `REDIS_HOST_PORT`                      | compose      | Docker only                                                                                                                                                                                                                                                                                                                                                                                                                         |
-
-In production `.env` is never loaded; configuration must come from the real environment.
-
-## Database
-
-Prisma schema: `packages/database/prisma/schema.prisma`. Phase 1 declares no domain tables — only
-the datasource and the `vector` and `citext` extensions, applied by the first migration. Domain
-models arrive with the phases that need them ([docs/database.md](docs/database.md)).
+Check the configuration:
 
 ```bash
-pnpm db:migrate:dev          # create/apply a migration while developing
-pnpm db:migrate:deploy       # apply committed migrations (CI, Docker)
-pnpm db:generate             # regenerate the Prisma client
+pnpm env:check
 ```
 
-## Testing and quality
+This reports missing or configured environment variables without exposing their values.
+
+### 5. Start Infrastructure
 
 ```bash
-pnpm lint
-pnpm format:check            # `pnpm format` to fix
-pnpm typecheck
-pnpm test                    # unit tests, no infrastructure needed
-pnpm build
-pnpm test:integration        # needs PostgreSQL + Redis (pnpm dev:infra, migrations applied)
-pnpm test:coverage           # every test, with coverage; fails below each package's floor (what CI runs)
-pnpm test:e2e                # Playwright; builds, then starts API + web (needs the same services;
-                             # first run: pnpm --filter @nexus/e2e exec playwright install chromium)
+pnpm dev:infra
 ```
 
-Integration tests skip themselves when `DATABASE_URL` / `REDIS_URL` are not set.
+This starts the PostgreSQL and Redis services and waits for them to become healthy.
 
-Run integration tests away from a running development stack: its worker would pick up the tests' jobs,
-and a stopped stack leaves a backlog for them to wait behind. Use a separate Redis database
-(`REDIS_URL=redis://localhost:6379/1`) and stop the `api`, `worker` and `web` containers. What is
-tested at which level, the coverage floors and the known gaps are in
-[ADR-018](docs/decisions/ADR-018-testing-strategy.md).
-
-## Deployment
-
-A production deployment is Docker Compose plus an overlay that puts Caddy in front for HTTPS and
-publishes nothing else:
+### 6. Apply Database Migrations
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile app up -d
+pnpm db:migrate:deploy
 ```
 
-It needs `POSTGRES_PASSWORD`, `WEB_ORIGIN` (the public `https://` URL) and `SITE_ADDRESS` (the host
-name) in `.env`, and refuses to start without them. Migrations are an explicit one-shot step (the
-`migrate` service), never run on API start. The full guide, covering first deployment, upgrades,
-backup and restore, monitoring and troubleshooting, is [docs/deployment.md](docs/deployment.md); what
-was verified and what was not is in [ADR-019](docs/decisions/ADR-019-production-packaging-and-demo.md).
-The images are large (about 1.2 GB each); the reason is recorded there too.
+This applies the committed Prisma migrations.
 
-## Try it with demo data
+### 7. Start the Application
 
-With the stack running locally (`docker compose --profile app up -d`):
+```bash
+pnpm dev
+```
+
+The development command starts the frontend, backend, and worker services.
+
+---
+
+## Application URLs
+
+Once the development environment is running:
+
+| Service           | URL                                                                      |
+| ----------------- | ------------------------------------------------------------------------ |
+| Web Application   | [http://localhost:3000](http://localhost:3000)                           |
+| API Readiness     | [http://localhost:3001/health/ready](http://localhost:3001/health/ready) |
+| API Documentation | [http://localhost:3001/api/docs](http://localhost:3001/api/docs)         |
+| Worker Readiness  | [http://localhost:3002/health/ready](http://localhost:3002/health/ready) |
+
+The API also provides:
+
+- `GET /health/live` — Liveness check.
+- `GET /health/ready` — Readiness check.
+- `/api/docs` — Swagger API documentation.
+
+---
+
+## Running the Demo
+
+NEXUS includes a demo-data generator to help explore the platform without manually creating every resource.
+
+With the application running locally:
 
 ```bash
 pnpm demo
 ```
 
-This creates a sample organization through the public API: four accounts, a project with services and
-health checks, three runbooks, two automation rules, four incidents at different stages with two
-finished AI investigations, and (with `INTEGRATION_ENCRYPTION_KEY` set in `.env`, which turns on the
-GitHub integration) three deployments delivered as signed webhooks, one linked to an incident as its
-suspected cause. It prints the login (`dana@demo.example.com`, password `demo-passphrase-2026`). It uses
-accounts with a known password, so it refuses to run against anything but localhost. It is safe to
-repeat.
+The demo command creates:
+
+- A sample organization.
+- Four demo accounts.
+- A project and associated services.
+- Service health checks.
+- Three knowledge base runbooks.
+- Two automation rules.
+- Four incidents at different lifecycle stages.
+- Two completed investigations.
+- GitHub deployment examples when integration encryption is configured.
+
+### Demo Credentials
+
+```text
+Email: dana@demo.example.com
+Password: demo-passphrase-2026
+```
+
+**Security note:** These are publicly documented demo credentials. Use them only for local demonstrations. The demo generator refuses to run against non-localhost environments.
+
+---
+
+## Environment Configuration
+
+NEXUS uses centralized environment validation through `packages/config`.
+
+Create your `.env` file from `.env.example`.
+
+### Essential Configuration
+
+| Variable                     | Purpose                                  |
+| ---------------------------- | ---------------------------------------- |
+| `DATABASE_URL`               | PostgreSQL connection                    |
+| `REDIS_URL`                  | Redis connection                         |
+| `WEB_ORIGIN`                 | Frontend origin for CORS and CSRF checks |
+| `API_HOST`                   | API bind address                         |
+| `API_PORT`                   | API port                                 |
+| `API_INTERNAL_URL`           | Server-side API URL used by the frontend |
+| `INTEGRATION_ENCRYPTION_KEY` | Encryption key for integration secrets   |
+| `AI_PROVIDER`                | Investigation provider                   |
+| `EMBEDDING_PROVIDER`         | Embedding provider                       |
+| `METRICS_TOKEN`              | Prometheus metrics authentication        |
+| `EMAIL_TRANSPORT`            | Email transport configuration            |
+| `POSTGRES_PASSWORD`          | PostgreSQL password for Docker Compose   |
+
+### AI Configuration
+
+By default, NEXUS uses:
+
+```env
+AI_PROVIDER=rules
+EMBEDDING_PROVIDER=local
+```
+
+This allows the built-in rule-based investigation engine and local embedding functionality to work without external AI credentials.
+
+For external AI providers, configure the relevant endpoint, model, and API key in `.env`.
+
+### Important Configuration Notes
+
+- Never commit `.env` to Git.
+- Never expose API keys or encryption secrets in screenshots or logs.
+- The API and worker must use matching AI and embedding configurations.
+- Production configuration must be supplied through the actual environment, not a development `.env` file.
+- Keep `MONITORING_ALLOW_PRIVATE_NETWORKS=false` unless private-network monitoring is deliberately required in a controlled environment.
+
+For all supported variables and defaults, refer to [.env.example](.env.example).
+
+---
+
+## Database Management
+
+NEXUS uses PostgreSQL with Prisma ORM.
+
+Database schema:
+
+```text
+packages/database/prisma/schema.prisma
+```
+
+### Common Database Commands
+
+```bash
+# Create and apply a development migration
+pnpm db:migrate:dev
+
+# Apply committed migrations
+pnpm db:migrate:deploy
+
+# Regenerate Prisma Client
+pnpm db:generate
+```
+
+PostgreSQL uses the `pgvector` and `citext` extensions.
+
+The local Docker configuration publishes PostgreSQL on port `5433` by default to avoid conflicts with an existing PostgreSQL installation.
+
+---
+
+## Testing & Code Quality
+
+NEXUS includes multiple levels of testing to validate application functionality and reliability.
+
+### Available Commands
+
+```bash
+# Code quality
+pnpm lint
+
+# Formatting verification
+pnpm format:check
+
+# Automatically format code
+pnpm format
+
+# TypeScript validation
+pnpm typecheck
+
+# Unit tests
+pnpm test
+
+# Build all packages
+pnpm build
+
+# Integration tests
+pnpm test:integration
+
+# Test coverage
+pnpm test:coverage
+
+# End-to-end tests
+pnpm test:e2e
+```
+
+### Testing Strategy
+
+| Test Type           | Purpose                                           |
+| ------------------- | ------------------------------------------------- |
+| Unit Testing        | Individual components and business logic          |
+| API Testing         | REST endpoints and request handling               |
+| Integration Testing | PostgreSQL, Redis and worker interactions         |
+| End-to-End Testing  | Complete application workflows using Playwright   |
+| Coverage Testing    | Enforces configured package-level coverage floors |
+
+Integration tests require PostgreSQL and Redis with the appropriate database migrations applied.
+
+The CI pipeline includes:
+
+- Linting.
+- Formatting checks.
+- Type checking.
+- Unit tests.
+- Build verification.
+- Integration tests.
+- Docker image builds.
+
+For testing details and known limitations, see [ADR-018: Testing Strategy](docs/decisions/ADR-018-testing-strategy.md).
+
+---
+
+## Docker Deployment
+
+NEXUS supports running the complete application through Docker Compose.
+
+### Option 1: Use Published Images
+
+```bash
+docker compose --profile app pull
+
+docker compose --profile app up --no-build
+```
+
+### Option 2: Build from Source
+
+```bash
+docker compose --profile app up --build
+```
+
+The application profile starts the migration service followed by the API, frontend and worker.
+
+Without the `app` profile, Docker Compose starts only PostgreSQL and Redis.
+
+### Published Container Images
+
+```text
+ghcr.io/ntumba9/nexus-api
+ghcr.io/ntumba9/nexus-web
+ghcr.io/ntumba9/nexus-worker
+```
+
+Images are published through GitHub Actions for successful commits on the `main` branch.
+
+The `latest` tag and full commit SHA tags are supported.
+
+---
+
+## Production Deployment
+
+NEXUS uses Docker Compose with a Caddy reverse-proxy overlay for production HTTPS deployment.
+
+Example:
+
+```bash
+docker compose \
+  -f docker-compose.yml \
+  -f docker-compose.prod.yml \
+  --profile app up -d
+```
+
+### Production Requirements
+
+Configure the following variables:
+
+```env
+POSTGRES_PASSWORD=your-secure-password
+WEB_ORIGIN=https://your-domain.com
+SITE_ADDRESS=your-domain.com
+```
+
+The production configuration requires these values and refuses to start without them.
+
+### Production Considerations
+
+- HTTPS through Caddy.
+- Database migration as an explicit one-shot operation.
+- Environment-based secret management.
+- Persistent database storage.
+- Monitoring and health checks.
+- Backup and restore procedures.
+- Version-pinned container images.
+
+For complete instructions, upgrades, backup, restoration and troubleshooting, see [Production Deployment Documentation](docs/deployment.md).
+
+---
 
 ## Security
 
-See [SECURITY.md](SECURITY.md) and [docs/security.md](docs/security.md) (the threat model, with what is
-implemented and what is deliberately not). In short: validated configuration, Argon2id passwords and
-revocable hashed sessions, a default-deny permission matrix, tenant isolation enforced in the
-database as well as the application, SSRF-safe monitoring and webhooks, signed and deduplicated
-inbound webhooks, secrets encrypted at rest, a strict per-request CSP, an append-only audit log, and
-rate limits. Not done, on purpose and with reasons: MFA, email verification and Row Level Security
-([ADR-017](docs/decisions/ADR-017-security-hardening-and-observability.md)).
+Security is a core part of NEXUS architecture.
 
-## AI
+Implemented security measures include:
 
-Investigation answers are cited and verified against the incident's own evidence, and work with no
-account or key on a built-in rule engine; an OpenAI-compatible endpoint (a local Ollama or a free
-tier) is optional. Semantic search in the knowledge base works the same way. Design and limits:
-[docs/ai.md](docs/ai.md), [ADR-016](docs/decisions/ADR-016-ai-investigation.md).
+- Argon2id password hashing.
+- Revocable, hashed authentication sessions.
+- HttpOnly session cookies.
+- Default-deny authorization.
+- Multi-tenant isolation.
+- Database-level tenant integrity constraints.
+- SSRF-protected monitoring.
+- Signed and deduplicated GitHub webhooks.
+- Encrypted integration credentials.
+- Rate limiting.
+- Content Security Policy.
+- Append-only audit logging.
+
+### Deliberately Excluded Features
+
+The following were intentionally not implemented in the documented security phase:
+
+- Multi-factor authentication (MFA).
+- Email verification.
+- PostgreSQL Row Level Security (RLS).
+
+Their design decisions and rationale are documented in [ADR-017](docs/decisions/ADR-017-security-hardening-and-observability.md).
+
+For additional information:
+
+- [Security Policy](SECURITY.md)
+- [Security Documentation](docs/security.md)
+
+---
 
 ## Documentation
 
-[architecture](docs/architecture.md) · [database](docs/database.md) · [security](docs/security.md) ·
-[api](docs/api.md) · [ai](docs/ai.md) · [deployment](docs/deployment.md) · [hosted demo](docs/hosted-demo.md) · [decisions](docs/decisions/)
+Explore the detailed technical documentation:
 
-## Roadmap
+| Document                                  | Description                                    |
+| ----------------------------------------- | ---------------------------------------------- |
+| [Architecture](docs/architecture.md)      | System architecture and component interactions |
+| [Database](docs/database.md)              | Database design and data models                |
+| [API](docs/api.md)                        | API documentation                              |
+| [Security](docs/security.md)              | Security implementation and threat model       |
+| [AI](docs/ai.md)                          | AI investigation and semantic search           |
+| [Deployment](docs/deployment.md)          | Production deployment instructions             |
+| [Hosted Demo](docs/hosted-demo.md)        | Hosted demonstration information               |
+| [Architecture Decisions](docs/decisions/) | Architecture Decision Records                  |
 
-| Phase | Scope                                         | Status |
-| ----- | --------------------------------------------- | ------ |
-| 0     | Architecture and design docs                  | Done   |
-| 1     | Monorepo, Next.js, NestJS, Prisma, Docker, CI | Done   |
-| 2     | Auth, organisations, RBAC                     | Done   |
-| 3     | Projects, services, incidents, dashboard      | Done   |
-| 4     | Monitoring and workers                        | Done   |
-| 5     | GitHub integration                            | Done   |
-| 6     | Automation and notifications                  | Done   |
-| 7     | Real-time                                     | Done   |
-| 8     | Knowledge base and RAG                        | Done   |
-| 9     | AI investigation                              | Done   |
-| 10    | Security hardening and observability          | Done   |
-| 11    | Comprehensive testing                         | Done   |
-| 12    | Production polish and demo                    | Done   |
+---
+
+## Development Roadmap
+
+The documented implementation roadmap has 12 completed phases.
+
+| Phase | Description                                  | Status    |
+| ----- | -------------------------------------------- | --------- |
+| 0     | Architecture and Design                      | Completed |
+| 1     | Monorepo, Next.js, NestJS, Prisma and Docker | Completed |
+| 2     | Authentication, Organizations and RBAC       | Completed |
+| 3     | Projects, Services, Incidents and Dashboard  | Completed |
+| 4     | Monitoring and Background Workers            | Completed |
+| 5     | GitHub Integration                           | Completed |
+| 6     | Automation and Notifications                 | Completed |
+| 7     | Real-Time Updates                            | Completed |
+| 8     | Knowledge Base and RAG                       | Completed |
+| 9     | AI-Assisted Investigation                    | Completed |
+| 10    | Security and Observability                   | Completed |
+| 11    | Comprehensive Testing                        | Completed |
+| 12    | Production Packaging and Demo                | Completed |
+
+---
+
+## Contributing
+
+Contributions, bug reports and technical suggestions are welcome.
+
+If you want to contribute:
+
+1. Fork the repository.
+2. Create a feature branch.
+3. Implement your changes.
+4. Add or update relevant tests.
+5. Run the project's lint, typecheck and test commands.
+6. Submit a pull request describing your changes.
+
+Please avoid committing secrets, local environment files or generated credentials.
+
+---
 
 ## License
 
-[MIT](LICENSE)
+This project is licensed under the **MIT License**.
+
+See the [LICENSE](LICENSE) file for details.
+
+---
+
+\<p align="center">
+&#x20; \<strong>Built to make incident management, monitoring and developer operations more connected.\</strong>
+\</p>
+
+\<p align="center">
+&#x20; \<a href="[https://github.com/Ajuruddin04/nexus-platform](https://github.com/Ajuruddin04/nexus-platform)">GitHub Repository\</a>
+\</p>
